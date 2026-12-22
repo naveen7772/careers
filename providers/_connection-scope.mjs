@@ -68,20 +68,20 @@ export function currentConnectionScope() {
  *
  * @template T
  * @param {() => Promise<T>} fn
- * @param {{ agentOptions?: object, signal?: AbortSignal, paceMeter?: PaceMeter }} [options]
+ * @param {{ agentOptions?: object, signal?: AbortSignal, deadlineAt?: number, paceMeter?: PaceMeter }} [options]
  * @returns {Promise<T>}
  */
-export async function withConnectionScope(fn, { agentOptions, signal, paceMeter } = {}) {
+export async function withConnectionScope(fn, { agentOptions, signal, deadlineAt, paceMeter } = {}) {
   // The board-level abort signal (a sweep's per-company watchdog) rides in the
   // same store, so every scoped request can fold it into its own timeout and a
   // timed-out board stops issuing work instead of running on in the background
   // (#5570). It is carried even when the pool itself is skipped, so cancellation
   // never depends on undici being present. The pace meter rides the same way.
   if (process.env.CAREER_OPS_CONNECTION_SCOPE === '0') {
-    return signal || paceMeter ? storage.run({ signal, paceMeter }, fn) : fn();
+    return signal || paceMeter ? storage.run({ signal, deadlineAt, paceMeter }, fn) : fn();
   }
   const undici = await loadUndici();
-  if (!undici) return signal || paceMeter ? storage.run({ signal, paceMeter }, fn) : fn();
+  if (!undici) return signal || paceMeter ? storage.run({ signal, deadlineAt, paceMeter }, fn) : fn();
   const resolvedAgentOptions = typeof agentOptions?.connect === 'function'
     ? agentOptions
     : (() => {
@@ -110,7 +110,7 @@ export async function withConnectionScope(fn, { agentOptions, signal, paceMeter 
     })();
   const agent = new undici.Agent(resolvedAgentOptions);
   try {
-    return await storage.run({ agent, fetch: undici.fetch, signal, paceMeter }, fn);
+    return await storage.run({ agent, fetch: undici.fetch, signal, deadlineAt, paceMeter }, fn);
   } finally {
     await agent.destroy().catch(() => {});
   }
@@ -124,11 +124,27 @@ export async function withConnectionScope(fn, { agentOptions, signal, paceMeter 
  * @template T
  * @param {AbortSignal} signal
  * @param {() => T} fn
- * @param {PaceMeter} [paceMeter]
+ * @param {{ deadlineAt?: number, paceMeter?: PaceMeter }} [options]
  * @returns {T}
  */
-export function withAbortScope(signal, fn, paceMeter) {
-  return storage.run({ signal, paceMeter }, fn);
+export function withAbortScope(signal, fn, { deadlineAt, paceMeter } = {}) {
+  return storage.run({ signal, deadlineAt, paceMeter }, fn);
+}
+
+/**
+ * Run `fn` inside the unit of work already running (its pool, deadline and pace
+ * meter unchanged), also cancelled by `signal`. For work that belongs to the
+ * board but may stop earlier, such as pages prefetched by a walk that has ended:
+ * aborting `signal` cancels only what `fn` started, never the board.
+ *
+ * @template T
+ * @param {AbortSignal} signal
+ * @param {() => T} fn
+ * @returns {T}
+ */
+export function withLinkedAbort(signal, fn) {
+  const store = storage.getStore();
+  return storage.run({ ...store, signal: store?.signal ? AbortSignal.any([store.signal, signal]) : signal }, fn);
 }
 
 /**
@@ -185,6 +201,20 @@ export function paceMeterWaitedMs(meter) {
  */
 export function currentPaceMeter() {
   return storage.getStore()?.paceMeter ?? null;
+}
+
+/**
+ * When the watchdog of the unit of work currently running will give up on it
+ * (epoch ms), if it set one. A paginated walk reads it to stop and return
+ * what it has read, marked partial, before the watchdog discards it all.
+ * Time spent in the pacer queue extends it, as it extends the watchdog.
+ * @returns {number | null}
+ */
+export function currentDeadline() {
+  const store = storage.getStore();
+  const at = store?.deadlineAt;
+  if (!Number.isFinite(at)) return null;
+  return at + (store.paceMeter ? paceMeterWaitedMs(store.paceMeter) : 0);
 }
 
 /** Test hook: forget the cached import result. */
