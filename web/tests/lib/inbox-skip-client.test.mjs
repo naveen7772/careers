@@ -136,3 +136,16 @@ for (const body of [null, {}, { ok: false }, { ok: true }, { ok: true, done: tru
     await assert.rejects(queueInboxSkip(new Map(), url, false, async () => Response.json(body)), /Could not confirm/);
   });
 }
+
+test("an undo that names a row sends it; a plain toggle sends no row", async () => {
+  const seen = [];
+  const request = async (endpoint, options) => {
+    const body = JSON.parse(options.body);
+    seen.push(body);
+    return ok(body.done);
+  };
+  const row = "- [x] https://example.com/fixture-alpha | Acme | Platform Engineer";
+  await queueInboxSkip(new Map(), url, false, request, { row });
+  await queueInboxSkip(new Map(), url, false, request);
+  assert.deepEqual(seen, [{ url, done: false, row }, { url, done: false }]);
+});
