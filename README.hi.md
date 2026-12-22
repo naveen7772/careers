@@ -25,6 +25,9 @@
   <a href="README.id.md">Bahasa Indonesia</a>
 </p>
 
+<!-- translation-may-lag -->
+<p align="center"><sub>यह अनुवाद अंग्रेज़ी README से पीछे हो सकता है। दोनों में अंतर हो तो <a href="README.md">अंग्रेज़ी संस्करण</a> ही अद्यतन है।</sub></p>
+
 <details>
 <summary><strong>2.0 में नया · career-ops Map।</strong> आपका स्कैन अब दसियों हज़ार कंपनियों की लाखों जॉब पोस्टिंग में खोज सकता है। <em>देखें (33&nbsp;s)</em></summary>
 <br>
@@ -412,11 +415,7 @@ Run the career-ops tracker mode and summarize the current statuses.
 ### वन-शॉट Codex (`codex exec`)
 
 ```bash
-codex exec "Evaluate this JD with career-ops auto-pipeline: https://company.com/jobs/123"
-codex exec "Run career-ops scan mode in this repo and summarize new matches."
-codex exec "Run career-ops pipeline mode for data/pipeline.md."
-codex exec "Run career-ops pdf mode for the latest evaluated role."
-codex exec "Run career-ops tracker mode and summarize the current statuses."
+codex exec --sandbox workspace-write "Run career-ops tracker mode and summarize the current statuses."
 ```
 
 ## Grok Build CLI Integration
@@ -502,7 +501,7 @@ career-ops **50,000+ कंपनियों** की रजिस्ट्र�
 **Automation:** n8n, Zapier, Make.com
 **European:** Factorial, Attio, Tinybird, Clarity AI, Travelperk
 
-**खोजे जाने वाले जॉब बोर्ड:** 55+ प्रोवाइडर मॉड्यूल ATS API, बोर्ड-व्यापी फ़ीड, XML/RSS फ़ीड, markdown फ़ीड और लोकल पार्सर कवर करते हैं। पूरी तालिका के लिए [Supported job boards](docs/SUPPORTED_JOB_BOARDS.md) देखें।
+**खोजे जाने वाले जॉब बोर्ड:** 190+ प्रोवाइडर मॉड्यूल ATS API, बोर्ड-व्यापी फ़ीड, XML/RSS फ़ीड, markdown फ़ीड और लोकल पार्सर कवर करते हैं। पूरी तालिका के लिए [Supported job boards](docs/SUPPORTED_JOB_BOARDS.md) देखें।
 
 डिफ़ॉल्ट रूप से `node scan.mjs` (यानी `npm run scan`) हर ATS फ़ीड जो लौटाती है उस पर भरोसा करता है। कुछ कंपनियाँ भूमिका बंद होने के बाद भी पुरानी पोस्टिंग अपने सार्वजनिक API में छोड़ देती हैं, इसलिए वे समाप्त एंट्रियाँ `pipeline.md` में लीक हो सकती हैं। API पास के बाद Playwright चलाने और समाप्त पोस्टिंग को पाइपलाइन में पहुँचने से पहले हटाने के लिए `--verify` दें:
 
