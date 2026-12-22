@@ -1,4 +1,4 @@
-import { resolveColumns, parseTrackerRow, linkedReportNumbers, reportUrlForNumbers, stripStatusDecoration, statusTextAfterDate } from './tracker-parse.mjs';
+import { resolveColumns, parseTrackerRow, linkedReportNumbers, reportUrlForNumbers, trackerRowIdentity, stripStatusDecoration, stateTextAfterDate } from './tracker-parse.mjs';
 import { parseScanHistoryLine, scanHistoryDataLines } from './lib/scan-history-columns.mjs';
 import { sectionKind } from './lib/pipeline-sections.mjs';
 import { applyInboxSkip, postingUrl } from './lib/inbox-skip.mjs';
@@ -1300,16 +1300,7 @@ export const DEFAULT_TRACKER_STATUSES = ['evaluated', 'applied'];
  */
 function afterDateNamesState(cell, states) {
   if (!Array.isArray(states) || states.length === 0) return false;
-  const text = statusTextAfterDate(cell)
-    .replace(/\*\*/g, '')
-    // Whatever separates the date from the state is no part of it: `, Rejected`,
-    // `→ Discarded`, `- Rejected`. The state can also carry a date of its own
-    // (`Rejected (2026-12-02)`).
-    .replace(/^[^\p{L}\p{N}]+/u, '')
-    .replace(/\s*\(?\s*\d{4}-\d{2}-\d{2}\s*\)?\s*$/, '')
-    .replace(/^[^\p{L}\p{N}]+/u, '')
-    .trim()
-    .toLowerCase();
+  const text = stateTextAfterDate(cell).toLowerCase();
   if (!text) return false;
   return states.some((s) => [s.id, s.label, ...(s.aliases ?? [])]
     .some((name) => String(name ?? '').trim().toLowerCase() === text));
@@ -1320,6 +1311,10 @@ const isWebUrl = (url) => /^https?:\/\//i.test(url);
 const rowPostingUrl = (row, reportsRoot) => (isWebUrl(row.url) ? row.url
   : reportUrlForNumbers(linkedReportNumbers(row.report, row.notes), reportsRoot, isWebUrl));
 
+// Read rows as set-status.mjs does, so an --expect-row hash planned here matches
+// the row it re-reads under the lock.
+const TRACKER_PARSE = { allowTabs: true, allowIndentation: true };
+
 /**
  * Which tracker rows a liveness sweep checks, and at which posting URL: the
  * row's own URL cell, else the **URL:** of its report.
@@ -1328,18 +1323,22 @@ const rowPostingUrl = (row, reportsRoot) => (isWebUrl(row.url) ? row.url
  * @param {{statuses?: string[], reportsRoot?: string, states?: {id: string, label: string, aliases?: string[]}[]}} options
  *   `states` (loadCanonicalStates() output) makes the sweep read a state a cell
  *   names behind its date, and skip such a row.
- * @returns {{targets: {num: number, company: string, role: string, status: string, url: string}[], noUrl: number[], superseded: number[]}}
+ * Each URL is checked once, through its first row. `rowsByUrl` keeps every
+ * selected row per URL, so a caller can report a verdict on all of them: an
+ * Evaluated row and an Applied row that share a posting both hear it closed.
+ *
+ * @returns {{targets: {num: number, company: string, role: string, status: string, url: string}[], noUrl: number[], superseded: number[], rowsByUrl: Map<string, {num: number, company: string, role: string, status: string}[]>}}
  */
 export function trackerLivenessTargets(trackerText, { statuses = DEFAULT_TRACKER_STATUSES, reportsRoot, states } = {}) {
   const wanted = new Set(statuses.map((s) => s.trim().toLowerCase()).filter(Boolean));
   const lines = String(trackerText ?? '').split(/\r?\n/);
-  const colmap = resolveColumns(lines);
+  const colmap = resolveColumns(lines, TRACKER_PARSE);
   const targets = [];
   const noUrl = [];
   const superseded = [];
-  const seen = new Set();
+  const rowsByUrl = new Map();
   for (const line of lines) {
-    const row = parseTrackerRow(line, colmap);
+    const row = parseTrackerRow(line, colmap, TRACKER_PARSE);
     if (!row) continue;
     // Bold and a date (`**Evaluated** 2026-12-01`) are no part of the state:
     // closing-soon and close-stale strip them, and a sweep that compared the
@@ -1351,11 +1350,12 @@ export function trackerLivenessTargets(trackerText, { statuses = DEFAULT_TRACKER
     if (afterDateNamesState(row.status, states)) { superseded.push(row.num); continue; }
     const url = rowPostingUrl(row, reportsRoot);
     if (!url) { noUrl.push(row.num); continue; }
-    if (seen.has(url)) continue;
-    seen.add(url);
-    targets.push({ num: row.num, company: row.company, role: row.role, status, url });
+    const entry = { num: row.num, company: row.company, role: row.role, status };
+    if (rowsByUrl.has(url)) { rowsByUrl.get(url).push(entry); continue; }
+    rowsByUrl.set(url, [entry]);
+    targets.push({ ...entry, url });
   }
-  return { targets, noUrl, superseded };
+  return { targets, noUrl, superseded, rowsByUrl };
 }
 
 /**
@@ -1410,17 +1410,21 @@ export function postingClosedNote(day) {
  * @param {string} trackerText
  * @param {Iterable<string>} expiredUrls
  * @param {{statuses?: string[], reportsRoot?: string, states?: {id: string, label: string, aliases?: string[]}[]}} [options]
- * @returns {{num: number, company: string, role: string, status: string, url: string}[]}
+ * `rowIdentity` is trackerRowIdentity() of the row as read here, the hash
+ * `set-status.mjs --expect-row` takes, so a later write can refuse a row that
+ * changed after this plan was shown.
+ *
+ * @returns {{num: number, company: string, role: string, status: string, url: string, rowIdentity: string}[]}
  */
 export function planExpiredDiscards(trackerText, expiredUrls, { statuses = DEFAULT_DISCARD_STATUSES, reportsRoot, states } = {}) {
   const wanted = new Set(statuses.map((s) => s.trim().toLowerCase()).filter(Boolean));
   const expired = new Set([...expiredUrls].filter(Boolean));
   if (expired.size === 0 || wanted.size === 0) return [];
   const lines = String(trackerText ?? '').split(/\r?\n/);
-  const colmap = resolveColumns(lines);
+  const colmap = resolveColumns(lines, TRACKER_PARSE);
   const rows = [];
   for (const line of lines) {
-    const row = parseTrackerRow(line, colmap);
+    const row = parseTrackerRow(line, colmap, TRACKER_PARSE);
     if (!row) continue;
     const status = stripStatusDecoration(row.status);
     if (!wanted.has(status.trim().toLowerCase())) continue;
@@ -1429,7 +1433,7 @@ export function planExpiredDiscards(trackerText, expiredUrls, { statuses = DEFAU
     if (afterDateNamesState(row.status, states)) continue;
     const url = rowPostingUrl(row, reportsRoot);
     if (!url || !expired.has(url)) continue;
-    rows.push({ num: row.num, company: row.company, role: row.role, status, url });
+    rows.push({ num: row.num, company: row.company, role: row.role, status, url, rowIdentity: trackerRowIdentity(row) });
   }
   return rows;
 }

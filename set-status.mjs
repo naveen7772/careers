@@ -123,7 +123,7 @@ import { extractTrackerReportNumbers, parseMarkdownLinks, soleMarkdownLink, reso
 import { roleFuzzyMatch } from './role-matcher.mjs';
 import { localToday } from './lib/local-today.mjs';
 import {
-  resolveTrackerPath, writeFileAtomic, loadCanonicalStates, resolveCanonicalState, stripStatusDecoration, statusTextAfterDate, statusDateInCell,
+  resolveTrackerPath, writeFileAtomic, loadCanonicalStates, resolveCanonicalState, stripStatusDecoration, statusTextAfterDate, stateTextAfterDate, statusDateInCell,
   prependNote, hasNoteEntry, normalizeCompany, cell, CLI_EXIT, makeCliFailWith, makeCliFailUsage, acquireTrackerLockForCli,
   appendLedgerRows, companiesMatchIgnoringCorporateForm,
 } from './tracker-utils.mjs';
@@ -818,6 +818,21 @@ if (flags.expectStatus !== null
   failWith(EXIT_AMBIGUOUS, 'status-changed',
     `Tracker #${target.num} is now ${oldStatus}, not ${flags.expectStatus}; review it again before retrying`,
     { currentStatus: oldStatus });
+}
+// A hand edit can put a second state behind the date: `Evaluated 2026-12-01,
+// Rejected` strips to `Evaluated`, so the comparison above would let a write
+// through over a row whose real state is terminal. Both sides are read the same
+// way, so the dashboard, which sends the displayed cell, passes for an
+// unchanged row and a plain `Evaluated` expectation does not.
+const effectiveState = value => resolveCanonicalState(stateTextAfterDate(value), states) ?? statusKey(value);
+if (flags.expectStatus !== null
+    && (flags.keepStatus || statusKey(oldStatus) !== newStatus)) {
+  const later = resolveCanonicalState(stateTextAfterDate(oldStatus), states);
+  if (later && later !== effectiveState(flags.expectStatus)) {
+    failWith(EXIT_AMBIGUOUS, 'status-changed',
+      `Tracker #${target.num} is now ${oldStatus}, not ${flags.expectStatus}; review it again before retrying`,
+      { currentStatus: oldStatus });
+  }
 }
 const rawLine = lines[target.lineIdx];
 const separator = trackerRowSeparator(rawLine);
