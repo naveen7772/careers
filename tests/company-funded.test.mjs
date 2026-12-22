@@ -44,6 +44,46 @@ try {
     fail(`extractFundingDetails returned ${JSON.stringify(details)}`);
   }
 
+  // A valuation in the headline is not the amount raised, whichever comes first.
+  const amounts = [
+    ['Lovable reaches $1.8B valuation with $200M Series A raise', '$200M'],
+    ['Fintech startup Ramp hits $60B valuation after $1.85B funding round', '$1.85B'],
+    ['Acme, valued at $2 billion, raises $150 million Series C', '$150 million'],
+    ['$2B-valued Acme raises $150M', '$150M'],
+    ['Acme valuation leaps to $5B after $300M round', '$300M'],
+    // No amount is stated, so none is reported.
+    ['Vercel raises Series F at $9.3B valuation', ''],
+    ['Temporal valued at $5B in Series D round led by A16Z', ''],
+    ['Anthropic raises Series E at $61.5B post-money valuation', ''],
+    ["CodeRabbit's new funding round values it at $550M", ''],
+    ['Acme hits $1.25T valuation', ''],
+    ['Anthropic eyes $1.4T IPO valuation', ''],
+    ['Acme valued by Series A investors at $2B', ''],
+    // The raised amount stays when the valuation follows it.
+    ['OpenAI raises $110B on $730B pre-money valuation', '$110B'],
+    ['Anthropic Raises $3.5B - Valued at 61.5 Billion', '$3.5B'],
+    ['Acme raises $20M valued at $200M', '$20M'],
+    // "value" with no price after it is an ordinary word.
+    ['Value-based care startup Acme raises $40M', '$40M'],
+    ['Acme gains in value, raises $50M', '$50M'],
+    ['Value-based care startup Acme closes Series A at $20M', '$20M'],
+    ['Value investing app Acme closes Series A at $20M', '$20M'],
+    ['Acme valuation doubles thanks to $20M Series B', '$20M'],
+    ['Acme valuation doubles as it raises up to $50M', '$50M'],
+    ['Valuation doubles as Acme gets up to $50M Series B', '$50M'],
+    ['Acme closes Series A, valuation raised to $2B after $200M funding', '$200M'],
+    // A period or comma after the figure ends its clause, and is not part of it.
+    ['Acme raises $10,000,000. Valuation hits $100M', '$10,000,000'],
+    ['Acme raises $10,000,000, valuation hits $100M', '$10,000,000'],
+    // The unit is a whole word: "$10,500,000 before" is not "$10,500,000 b".
+    ['Acme raises $10,500,000 before launch', '$10,500,000'],
+  ];
+  for (const [title, expected] of amounts) {
+    const got = mod.extractFundingDetails(title).amount;
+    if (got === expected) pass(`extractFundingDetails amount: ${title}`);
+    else fail(`extractFundingDetails(${JSON.stringify(title)}).amount = ${JSON.stringify(got)}, expected ${JSON.stringify(expected)}`);
+  }
+
   if (
     mod.matchesDomain('techcrunch.com', 'techcrunch.com') &&
     mod.matchesDomain('www.techcrunch.com', 'techcrunch.com') &&
