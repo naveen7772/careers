@@ -619,6 +619,20 @@ for (const { text, label } of [
     text: 'The advert is to be closed on 15 December 2026.',
     label: '"is to be closed on 15 December"',
   },
+  {
+    // CodeRabbit on #8956: the runner keeps rendered line breaks, so a <br>
+    // inside a sentence must not turn the clause above the banner into a
+    // boundary.
+    text: 'Applications are accepted until\nthe position has been filled.',
+    label: 'a clause broken by a line break inside the sentence',
+  },
+  {
+    // The break can fall further into the clause than the opener itself: a line
+    // cannot end on "the", so the break after it is a wrap inside the sentence
+    // and not a boundary between the clause and the banner (santifer on #8956).
+    text: 'Applications are accepted until the\nposition has been filled.',
+    label: 'a clause broken after its article',
+  },
 ]) {
   const verdict = classifyLiveness({
     status: 200,
@@ -652,6 +666,19 @@ for (const { text, label } of [
   {
     text: 'This posting has been closed on 15 September 2026.',
     label: '"has been closed on 15 September" (a past date)',
+  },
+  {
+    // A line break that starts a new sentence is still a boundary: the chrome's
+    // "if" must not open the banner's clause.
+    text: 'You can apply if you already have an account\nThe position has been filled.',
+    label: 'a banner after a line break that starts a new sentence',
+  },
+  {
+    // CodeRabbit on #8956: a break only joins the clause when it sits right
+    // after the opener. A banner on the next line is its own sentence even when
+    // it starts in lower case.
+    text: 'You can apply if you already have an account\nthe position has been filled.',
+    label: 'a lowercase banner on the line after a clause',
   },
 ]) {
   const verdict = classifyLiveness({
@@ -1081,3 +1108,49 @@ const itjobsLive = itjobs(`DevSecOps Engineer\nO certificado do anúncio anterio
 itjobsLive.result !== 'expired'
   ? pass('ITJobs.pt live ad that mentions "expirou" elsewhere is not read as closed')
   : fail(`ITJobs.pt live ad classified ${itjobsLive.result}/${itjobsLive.code}, expected not expired`);
+
+console.log('\nliveness-core — DataDome wording, a wrapped direct condition, and the closure date');
+
+// A live posting that describes the vendor's work is not an interstitial.
+const datadomeProse = classifyLiveness({
+  status: 200,
+  finalUrl: 'https://careers.example.com/job/123',
+  bodyText: 'You will support DataDome customers with identity verification workflows. Apply now.',
+  applyControls: [],
+});
+datadomeProse.code !== 'bot_challenge'
+  ? pass('"identity verification workflows" beside DataDome is a posting, not a wall')
+  : fail(`DataDome prose classified ${datadomeProse.result}/${datadomeProse.code}, expected not bot_challenge`);
+
+// The enable-JS instruction on the line above the attribution is a denial.
+const datadomeWrapped = classifyLiveness({
+  status: 200,
+  finalUrl: 'https://careers.example.com/job/123',
+  bodyText: 'Please enable JS and disable any ad blocker.\nThis page is protected by DataDome.',
+  applyControls: [],
+});
+datadomeWrapped.code === 'bot_challenge'
+  ? pass('a wrapped enable-JS instruction above the DataDome attribution is a wall')
+  : fail(`wrapped DataDome wall classified ${datadomeWrapped.result}/${datadomeWrapped.code}, expected bot_challenge`);
+
+// A direct condition wrapped at the break keeps its "this".
+const wrappedDirect = classifyLiveness({
+  status: 200,
+  finalUrl: 'https://careers.example.com/job/123',
+  bodyText: 'Applications are accepted until this\nposition has been filled.',
+  applyControls: ['Apply'],
+});
+wrappedDirect.result === 'active'
+  ? pass('"accepted until this\\nposition has been filled" stays active')
+  : fail(`wrapped direct condition classified ${wrappedDirect.result}/${wrappedDirect.code}, expected active`);
+
+// The closure date the clause names, not an earlier sentence's date.
+const twoDates = classifyLiveness({
+  status: 200,
+  finalUrl: 'https://careers.example.com/job/123',
+  bodyText: 'Our office was closed on\n15 December 2020.\nIf this posting was closed on\n15 December 2020, contact us.',
+  applyControls: ['Apply'],
+});
+twoDates.result === 'expired' && twoDates.code === 'expired_body'
+  ? pass('a closure clause with two dates still reads as closed')
+  : fail(`two-date closure classified ${twoDates.result}/${twoDates.code}, expected expired/expired_body`);
